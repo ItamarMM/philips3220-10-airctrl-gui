@@ -56,7 +56,7 @@ log. It does not log sensor readings, control values, or the purifier's IP.
 
 ![Application dashboard showing air-quality readings and purifier controls](docs/screenshots/dashboard.png)
 
-## Built With (appart from LLMs/AI)
+## Built With (apart from LLMs/AI)
 
 - Python 3.11+
 - [philips-airctrl 1.5.1](https://github.com/tinkerologie/philips-airctrl) —
