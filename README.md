@@ -10,10 +10,15 @@
 # Philips 3220/10 AIR Control GUI
 
 A Windows system tray application for managing the Philips AC3220/10 air purifier, offering real-time air quality and filter status monitoring alongside light, fan speed, and timer controls. Available in 33 languages.
+<div align="center">
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)
+
+![Application dashboard showing air-quality readings and purifier controls](docs/screenshots/dashboard.png)
+
+</div>
 
 ## Table of Contents
 
@@ -51,10 +56,6 @@ Features:
 The timer offers Off and 1–12 hours; the 30-minute preset is intentionally not
 included. The app records operational events and errors in a rotating local
 log. It does not log sensor readings, control values, or the purifier's IP.
-
-### Screenshot
-
-![Application dashboard showing air-quality readings and purifier controls](docs/screenshots/dashboard.png)
 
 ## Built With, apart from LLMs/AI
 
