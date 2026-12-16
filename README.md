@@ -56,7 +56,7 @@ log. It does not log sensor readings, control values, or the purifier's IP.
 
 ![Application dashboard showing air-quality readings and purifier controls](docs/screenshots/dashboard.png)
 
-## Built With
+## Built With (appart from LLMs/AI)
 
 - Python 3.11+
 - [philips-airctrl 1.5.1](https://github.com/tinkerologie/philips-airctrl) —
@@ -66,6 +66,7 @@ log. It does not log sensor readings, control values, or the purifier's IP.
 - [pystray 0.19.5](https://github.com/moses-palmer/pystray) — system tray
 - [Pillow 13](https://python-pillow.org/) — image and icon handling
 - [PyInstaller 6.22](https://pyinstaller.org/) — standalone Windows executable
+
 
 ## Getting Started
 
