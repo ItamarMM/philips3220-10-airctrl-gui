@@ -18,7 +18,7 @@ A Windows system tray application for managing the Philips AC3220/10 air purifie
 ## Table of Contents
 
 - [About the Project](#about-the-project)
-- [Built With](#built-with)
+- [Built With (apart from LLMs/AI)](#built-with-apart-from-llmsai))
 - [Getting Started](#getting-started)
 - [Usage](#usage)
 - [Attribution](#attribution)
