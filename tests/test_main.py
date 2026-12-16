@@ -22,6 +22,7 @@ from main import (
     PhilipsAirTray,
     brightness_controls,
     blend_hex,
+    configured_logging_enabled,
     display_number,
     displayed_function_value,
     filter_color,
@@ -449,6 +450,7 @@ class DashboardFormattingTests(unittest.TestCase):
                         "host": "192.168.1.128",
                         "refresh_interval": 5,
                         "language": "FR",
+                        "logging": False,
                     }
                 ),
                 encoding="utf-8",
@@ -456,7 +458,7 @@ class DashboardFormattingTests(unittest.TestCase):
             with patch("main.CONFIG_FILE", config):
                 self.assertEqual(
                     PhilipsAirTray.__new__(PhilipsAirTray)._load_config(),
-                    ("192.168.1.128", 5, "FR", None),
+                    ("192.168.1.128", 5, "FR", False, None),
                 )
 
     def test_existing_config_defaults_to_spanish(self) -> None:
@@ -469,7 +471,7 @@ class DashboardFormattingTests(unittest.TestCase):
             with patch("main.CONFIG_FILE", config):
                 self.assertEqual(
                     PhilipsAirTray.__new__(PhilipsAirTray)._load_config(),
-                    ("192.168.1.128", 5, "ES", None),
+                    ("192.168.1.128", 5, "ES", False, None),
                 )
 
     def test_selected_language_is_saved_with_device_preferences(self) -> None:
@@ -490,8 +492,59 @@ class DashboardFormattingTests(unittest.TestCase):
                     "host": "192.168.1.128",
                     "refresh_interval": 5,
                     "language": "JA",
+                    "logging": False,
                 },
             )
+
+    def test_logging_option_is_saved_and_loaded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            config_file = config_dir / "config.json"
+            tray = PhilipsAirTray.__new__(PhilipsAirTray)
+            tray.language_code = "ES"
+            tray.logging_enabled = False
+            with (
+                patch("main.CONFIG_DIR", config_dir),
+                patch("main.CONFIG_FILE", config_file),
+            ):
+                tray._save_config("192.168.1.128", 5)
+                self.assertEqual(
+                    PhilipsAirTray.__new__(PhilipsAirTray)._load_config(),
+                    ("192.168.1.128", 5, "ES", False, None),
+                )
+                self.assertFalse(json.loads(config_file.read_text())["logging"])
+
+    def test_logging_option_defaults_to_disabled_for_existing_configs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"host": "192.168.1.128"}), encoding="utf-8")
+            with patch("main.CONFIG_FILE", config):
+                self.assertFalse(configured_logging_enabled())
+
+            config.write_text(
+                json.dumps({"host": "192.168.1.128", "logging": False}),
+                encoding="utf-8",
+            )
+            with patch("main.CONFIG_FILE", config):
+                self.assertFalse(configured_logging_enabled())
+
+    def test_nudge_ends_with_auto_brightness_and_light_off(self) -> None:
+        session = CoAPSession()
+        client = type(
+            "FakeClient",
+            (),
+            {"set_control_values": AsyncMock(return_value=True)},
+        )()
+
+        asyncio.run(session._write_status_nudge_pair(client))
+
+        self.assertEqual(
+            [call.kwargs["data"] for call in client.set_control_values.await_args_list],
+            [
+                {"D03105": 0},
+                {"D03105": 101, "D03135": 0},
+            ],
+        )
 
     def test_every_language_has_complete_translations_and_flag_assets(self) -> None:
         format_values = {
@@ -759,15 +812,18 @@ class DashboardFormattingTests(unittest.TestCase):
         ):
             first, second = asyncio.run(operations())
 
-        self.assertEqual(first, {"D03105": 101, "D03221": 2})
+        self.assertEqual(
+            first,
+            {"D03105": 101, "D03135": 0, "D03221": 2},
+        )
         self.assertEqual(second, first)
         self.assertEqual(
             write_values,
             [
                 {"D03105": 0},
-                {"D03105": 101},
+                {"D03105": 101, "D03135": 0},
                 {"D03105": 0},
-                {"D03105": 101},
+                {"D03105": 101, "D03135": 0},
             ],
         )
         create.assert_awaited_once_with(host="192.168.1.128")

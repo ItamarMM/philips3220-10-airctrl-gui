@@ -47,10 +47,13 @@ PUSH_ONLY_MODEL_ID = "AC3220/10"
 STATUS_NUDGE_KEY = "D03105"
 STATUS_NUDGE_TRANSIENT_VALUE = 0
 STATUS_NUDGE_RESTING_VALUE = 101
+STATUS_NUDGE_LIGHT_KEY = "D03135"
+STATUS_NUDGE_LIGHT_OFF_VALUE = 0
 STATUS_NUDGE_REGISTER_DELAY_SECONDS = 2
 STATUS_NUDGE_WRITE_TIMEOUT_SECONDS = 5
 STATUS_NUDGE_WAIT_TIMEOUT_SECONDS = 11
 STATUS_OBSERVATION_RENEW_INTERVAL_SECONDS = 1800
+DEFAULT_FILE_LOGGING_ENABLED = False
 POLL_INTERVAL_OPTIONS = (
     (1, "1s"),
     (5, "5s"),
@@ -421,10 +424,14 @@ class CoAPSession:
                     RuntimeError("La observación terminó antes de recibir estado.")
                 )
 
-    async def _write_status_nudge(self, client: CoAPClient, value: int) -> None:
+    async def _write_status_nudge(
+        self,
+        client: CoAPClient,
+        values: dict[str, int],
+    ) -> None:
         async with asyncio.timeout(STATUS_NUDGE_WRITE_TIMEOUT_SECONDS):
             result = await client.set_control_values(
-                data={STATUS_NUDGE_KEY: value},
+                data=values,
                 retry_count=0,
                 resync=False,
             )
@@ -432,15 +439,22 @@ class CoAPSession:
             raise RuntimeError("El purificador no confirmó el nudge de estado.")
 
     async def _write_status_nudge_pair(self, client: CoAPClient) -> None:
+        resting_controls = {
+            STATUS_NUDGE_KEY: STATUS_NUDGE_RESTING_VALUE,
+            STATUS_NUDGE_LIGHT_KEY: STATUS_NUDGE_LIGHT_OFF_VALUE,
+        }
         try:
-            await self._write_status_nudge(client, STATUS_NUDGE_TRANSIENT_VALUE)
-            await self._write_status_nudge(client, STATUS_NUDGE_RESTING_VALUE)
+            await self._write_status_nudge(
+                client,
+                {STATUS_NUDGE_KEY: STATUS_NUDGE_TRANSIENT_VALUE},
+            )
+            await self._write_status_nudge(client, resting_controls)
         except Exception:
             try:
                 await asyncio.shield(
                     self._write_status_nudge(
                         client,
-                        STATUS_NUDGE_RESTING_VALUE,
+                        resting_controls,
                     )
                 )
             except Exception as restore_error:
@@ -489,6 +503,7 @@ class CoAPSession:
                     status = {
                         **status,
                         STATUS_NUDGE_KEY: STATUS_NUDGE_RESTING_VALUE,
+                        STATUS_NUDGE_LIGHT_KEY: STATUS_NUDGE_LIGHT_OFF_VALUE,
                     }
                     self.latest_status = status
                     self.last_used_at = time.monotonic()
@@ -655,6 +670,7 @@ class PhilipsAirTray:
             self.host,
             self.poll_interval_seconds,
             self.language_code,
+            self.logging_enabled,
             self.config_error,
         ) = self._load_config()
         self.flag_images = self._load_flag_images()
@@ -716,18 +732,34 @@ class PhilipsAirTray:
 
     def _load_config(
         self,
-    ) -> tuple[str, int, str, tuple[str, dict[str, Any]] | None]:
+    ) -> tuple[str, int, str, bool, tuple[str, dict[str, Any]] | None]:
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return DEFAULT_HOST, DEFAULT_POLL_INTERVAL_SECONDS, DEFAULT_LANGUAGE, None
+            return (
+                DEFAULT_HOST,
+                DEFAULT_POLL_INTERVAL_SECONDS,
+                DEFAULT_LANGUAGE,
+                DEFAULT_FILE_LOGGING_ENABLED,
+                None,
+            )
         except (OSError, json.JSONDecodeError) as error:
             return (
                 DEFAULT_HOST,
                 DEFAULT_POLL_INTERVAL_SECONDS,
                 DEFAULT_LANGUAGE,
+                DEFAULT_FILE_LOGGING_ENABLED,
                 ("config_read_error", {"error": str(error)}),
             )
+
+        logging_enabled = (
+            data.get("logging", DEFAULT_FILE_LOGGING_ENABLED)
+            if isinstance(data, dict)
+            else DEFAULT_FILE_LOGGING_ENABLED
+        )
+        if not isinstance(logging_enabled, bool):
+            LOGGER.warning("Invalid configured logging option; disabling file logging")
+            logging_enabled = DEFAULT_FILE_LOGGING_ENABLED
 
         host = data.get("host", DEFAULT_HOST) if isinstance(data, dict) else DEFAULT_HOST
         language = (
@@ -745,6 +777,7 @@ class PhilipsAirTray:
                 DEFAULT_HOST,
                 DEFAULT_POLL_INTERVAL_SECONDS,
                 language,
+                logging_enabled,
                 ("invalid_saved_ip", {}),
             )
         interval = (
@@ -762,9 +795,10 @@ class PhilipsAirTray:
                 host,
                 DEFAULT_POLL_INTERVAL_SECONDS,
                 language,
+                logging_enabled,
                 ("invalid_interval", {}),
             )
-        return host, interval, language, None
+        return host, interval, language, logging_enabled, None
 
     def _save_config(
         self,
@@ -779,6 +813,11 @@ class PhilipsAirTray:
                     "host": host,
                     "refresh_interval": interval,
                     "language": language or self.language_code,
+                    "logging": getattr(
+                        self,
+                        "logging_enabled",
+                        DEFAULT_FILE_LOGGING_ENABLED,
+                    ),
                 },
                 indent=2,
             ),
@@ -2255,12 +2294,30 @@ def make_exe_icon(path: Path) -> None:
     )
 
 
-def configure_logging() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    LOGGER.setLevel(logging.INFO)
+def configured_logging_enabled() -> bool:
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return DEFAULT_FILE_LOGGING_ENABLED
+    except (OSError, json.JSONDecodeError):
+        return DEFAULT_FILE_LOGGING_ENABLED
+    if not isinstance(data, dict):
+        return DEFAULT_FILE_LOGGING_ENABLED
+    enabled = data.get("logging", DEFAULT_FILE_LOGGING_ENABLED)
+    return enabled if isinstance(enabled, bool) else DEFAULT_FILE_LOGGING_ENABLED
+
+
+def configure_logging(enabled: bool = DEFAULT_FILE_LOGGING_ENABLED) -> None:
     LOGGER.propagate = False
-    if any(isinstance(handler, RotatingFileHandler) for handler in LOGGER.handlers):
+    LOGGER.setLevel(logging.INFO if enabled else logging.CRITICAL + 1)
+    for handler in tuple(LOGGER.handlers):
+        if isinstance(handler, (RotatingFileHandler, logging.NullHandler)):
+            LOGGER.removeHandler(handler)
+            handler.close()
+    if not enabled:
+        LOGGER.addHandler(logging.NullHandler())
         return
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(
         LOG_FILE,
         maxBytes=1_000_000,
@@ -2283,12 +2340,12 @@ def main() -> None:
         make_exe_icon(args.make_icon)
         return
     if args.self_test:
-        configure_logging()
+        configure_logging(configured_logging_enabled())
         status = asyncio.run(read_device(DEFAULT_HOST))
         if not {"D01S05", "D0310C", "D03221"}.issubset(status):
             raise RuntimeError("La lectura de prueba no contiene los campos esperados.")
         return
-    configure_logging()
+    configure_logging(configured_logging_enabled())
     LOGGER.info("Philips Air started")
     PhilipsAirTray().run()
 

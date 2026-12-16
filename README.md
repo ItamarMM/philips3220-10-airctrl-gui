@@ -2,14 +2,16 @@
 > **AC3220/10 display-brightness nudge:** This model's firmware does not return
 > status through the usual GET request. When a connection or observation is
 > started or restarted, the app may set display brightness (`D03105`) to Off
-> (`0`) and then Auto (`101`) to prompt a status update. The display can briefly
-> turn off, and the nudge leaves it in Auto rather than restoring a previous
-> manual brightness setting. If no status arrives, the app retries the sequence
-> once. This is a device control write, not a read-only operation.
+> (`0`) and then Auto (`101`), and turn the ambient light off (`D03135: 0`) to
+> prompt a status update. The display can briefly turn off; the nudge leaves
+> brightness in Auto and the light off rather than restoring previous settings.
+> If no status arrives, the app retries the sequence once. This is a device
+> control write, not a read-only operation.
 
 # Philips 3220/10 AIR Control GUI
 
 A Windows system tray application for managing the Philips AC3220/10 air purifier, offering real-time air quality and filter status monitoring alongside light, fan speed, and timer controls. Available in 33 languages.
+
 <div align="center">
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -26,6 +28,7 @@ A Windows system tray application for managing the Philips AC3220/10 air purifie
 - [Built With, apart from LLMs/AI](#built-with-apart-from-llmsai)
 - [Getting Started](#getting-started)
 - [Usage](#usage)
+- [Configuration](#configuration)
 - [Attribution](#attribution)
 - [License and Contact](#license-and-contact)
 
@@ -54,8 +57,7 @@ Features:
   and choose **Exit** to quit.
 
 The timer offers Off and 1–12 hours; the 30-minute preset is intentionally not
-included. The app records operational events and errors in a rotating local
-log. It does not log sensor readings, control values, or the purifier's IP.
+included.
 
 ## Built With, apart from LLMs/AI
 
@@ -67,7 +69,6 @@ log. It does not log sensor readings, control values, or the purifier's IP.
 - [pystray 0.19.5](https://github.com/moses-palmer/pystray) — system tray
 - [Pillow 13](https://python-pillow.org/) — image and icon handling
 - [PyInstaller 6.22](https://pyinstaller.org/) — standalone Windows executable
-
 
 ## Getting Started
 
@@ -126,14 +127,30 @@ the executable to `dist\Philips 3220-10 AIR Control GUI.exe`.
 4. Choose an automatic refresh interval in the row below the header, or select
    **Off**. Refreshing does not overlap an active read or control operation.
 5. Choose a language from the flag selector in the upper-right corner. The
-   selected language, IP address, and refresh interval are saved in
-   `%APPDATA%\PhilipsAirTray\config.json`.
+   selected language, IP address, refresh interval, and logging preference are
+   saved in `%APPDATA%\PhilipsAirTray\config.json`.
 6. To hide the panel without quitting, click outside it or press `Esc`. To
    quit, right-click the tray icon and select **Exit**.
 
-Operational logs are written to
-`%APPDATA%\PhilipsAirTray\PhilipsAirTray.log` and rotated automatically. The
-app does not record sensor readings, control values, or the IP address.
+## Configuration
+
+The app reads and saves `%APPDATA%\PhilipsAirTray\config.json`. These are all
+the supported options:
+
+| Key | Purpose | Accepted values |
+| --- | --- | --- |
+| `host` | Purifier IP address on the local network. | An IPv4 or IPv6 address. |
+| `refresh_interval` | Automatic refresh period in seconds; `0` disables automatic refresh. | `0`, `1`, `5`, `10`, `20`, `30`, `40`, `50`, or `60`. |
+| `language` | Interface language. | `AR`, `BG`, `CS`, `DA`, `NL`, `EN`, `ET`, `FI`, `FR`, `DE`, `HU`, `ID`, `IT`, `JA`, `KO`, `LV`, `LT`, `MS`, `NB`, `FA`, `PL`, `PT`, `RO`, `RU`, `ZH-HANS`, `SK`, `ES`, `SV`, `TH`, `ZH-HANT`, `TR`, `UK`, or `VI`. |
+| `logging` | Enables or disables the rotating file log. Restart the app after changing it. | `true` or `false`; defaults to `false` if omitted. |
+
+JSON does not support comments, so these descriptions are documented here
+rather than embedded in the configuration file. Logging is disabled by default.
+When `logging` is `true`,
+operational logs are written to `%APPDATA%\PhilipsAirTray\PhilipsAirTray.log`
+and rotated automatically. When it is `false`, the app does not create or
+write the log file. Existing log files are not deleted. The app does not log
+sensor readings, control values, or the purifier's IP address.
 
 ## Attribution
 
