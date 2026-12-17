@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from locale_batch_1 import TRANSLATIONS as _BATCH_1
-from locale_batch_2 import TRANSLATIONS as _BATCH_2
-from locale_batch_3 import TRANSLATIONS as _BATCH_3
+from .locale_batch_1 import TRANSLATIONS as _BATCH_1
+from .locale_batch_2 import TRANSLATIONS as _BATCH_2
+from .locale_batch_3 import TRANSLATIONS as _BATCH_3
 
 LANGUAGE_CODES = (
     "AR",
@@ -86,7 +86,6 @@ TRANSLATION_KEYS = (
     "lock",
     "auto_plus",
     "auto",
-    "automatic",
     "sleep",
     "medium",
     "turbo",
@@ -152,7 +151,6 @@ TRANSLATIONS: dict[str, tuple[str, ...]] = {
         "Lock",
         "Auto+",
         "Auto",
-        "Automatic",
         "Sleep",
         "Medium",
         "Turbo",

@@ -27,7 +27,7 @@ from PIL import Image
 from philips_airctrl import CoAPClient
 from philips_airctrl.coap.encryption import DigestMismatchError
 
-from localization import (
+from assets.translations.localization import (
     DEFAULT_LANGUAGE,
     LANGUAGE_CODES,
     LANGUAGE_FLAGS,
@@ -65,9 +65,9 @@ POLL_INTERVAL_OPTIONS = (
     (60, "60s"),
     (0, "Apagado"),
 )
-CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "PhilipsAirTray"
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "philips3220-10-airctrl-gui"
 CONFIG_FILE = CONFIG_DIR / "config.json"
-LOG_FILE = CONFIG_DIR / "PhilipsAirTray.log"
+LOG_FILE = CONFIG_DIR / "philips3220-10-airctrl-gui.log"
 ASSET_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 LOGGER = logging.getLogger(APP_NAME)
 ICON_NAMES = (
@@ -111,7 +111,6 @@ FAN_SPEED_OPTIONS = {str(speed): speed for speed in range(1, 6)}
 FUNCTION_OPTIONS = {
     "Ventilador": 1,
     "Purificador": 2,
-    "Automático": 3,
 }
 
 TIMER_BUTTON_OPTIONS = [
@@ -159,6 +158,8 @@ def brightness_controls(value: int, light_mode: int) -> dict[str, int]:
         raise ValueError(f"Brillo no válido: {value}")
     if type(light_mode) is not int or light_mode not in range(5):
         raise ValueError(f"Modo de luz no válido: {light_mode}")
+    if value == BRIGHTNESS_OPTIONS["Apagado"]:
+        return {"D03105": 0, "D03135": 0}
     if light_mode == 0:
         return {"D03105": value, "D03135": 0}
     return {"D03105": value, "D03135": 2, "D03137": light_mode}
@@ -248,6 +249,12 @@ def timer_remaining_minutes(status: dict[str, Any]) -> int | None:
     return None
 
 
+def timer_hour_grid_position(index: int) -> tuple[int, int]:
+    if type(index) is not int or index < 0:
+        raise ValueError(f"Índice de temporizador no válido: {index}")
+    return index // 6, 1 + index % 6
+
+
 def timer_status_confirms(
     value: int,
     status: dict[str, Any],
@@ -269,7 +276,9 @@ def timer_status_confirms(
 
 
 def build_icon_image(size: int = 64) -> Image.Image:
-    with Image.open(ASSET_ROOT / "assets" / "philips-air.png") as icon:
+    with Image.open(
+        ASSET_ROOT / "assets" / "philips3220-10-airctrl-gui.png"
+    ) as icon:
         return icon.convert("RGBA").resize(
             (size, size),
             Image.Resampling.LANCZOS,
@@ -616,9 +625,14 @@ class PhilipsAirTray:
             tuple[str, str, Any, str, dict[str, int], float]
         ] = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="airctrl")
+        self.power_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="airctrl-power",
+        )
         self.worker_state = threading.local()
         self.worker_futures: set[Future[Any]] = set()
         self.device_session = CoAPSession()
+        self.power_session = CoAPSession()
         self.closing = False
         self.refresh_in_flight = False
         self.refresh_requested = False
@@ -642,6 +656,7 @@ class PhilipsAirTray:
         self.light_animation_phase = 0.0
         self.current_light_mode: int | None = None
         self.last_light_mode: int | None = None
+        self.last_brightness: int = BRIGHTNESS_OPTIONS["Auto"]
         self.icons: dict[str, ctk.CTkImage] = {}
         for name in ICON_NAMES:
             icon = Image.open(
@@ -927,7 +942,11 @@ class PhilipsAirTray:
                     if seconds == self.poll_interval_seconds
                     else COLORS["card_alt"]
                 ),
-                hover_color=COLORS["track"],
+                hover_color=(
+                    COLORS["blue_hover"]
+                    if seconds == self.poll_interval_seconds
+                    else COLORS["track"]
+                ),
                 command=lambda selected=seconds: self._set_poll_interval(selected),
             )
             button.grid(row=0, column=index, sticky="ew", padx=1)
@@ -1080,7 +1099,6 @@ class PhilipsAirTray:
             labels={
                 FUNCTION_OPTIONS["Ventilador"]: self._t("fan"),
                 FUNCTION_OPTIONS["Purificador"]: self._t("purifier"),
-                FUNCTION_OPTIONS["Automático"]: self._t("automatic"),
             },
             command=self._select_function,
         )
@@ -1196,11 +1214,35 @@ class PhilipsAirTray:
         timer_grid.grid(row=0, column=1, rowspan=2, sticky="nsew")
         for column in range(7):
             timer_grid.grid_columnconfigure(column, weight=1)
-        for index, (value, label) in enumerate(TIMER_BUTTON_OPTIONS):
+        timer_grid.grid_rowconfigure(0, weight=1)
+        timer_grid.grid_rowconfigure(1, weight=1)
+
+        off_value, _off_label = TIMER_BUTTON_OPTIONS[0]
+        off_button_label = self._t("off")
+        off_button = ctk.CTkButton(
+            timer_grid,
+            text=off_button_label,
+            height=29,
+            corner_radius=9,
+            font=self._font(size=10),
+            fg_color=COLORS["card_alt"],
+            hover_color=COLORS["track"],
+            command=lambda selected=off_value: self._set_timer(selected),
+        )
+        off_button.grid(
+            row=0,
+            column=0,
+            rowspan=2,
+            sticky="nsew",
+            padx=2,
+            pady=2,
+        )
+        self.timer_buttons[off_value] = off_button
+        self.timer_button_labels[off_value] = off_button_label
+
+        for index, (value, label) in enumerate(TIMER_BUTTON_OPTIONS[1:]):
             button_label = (
-                self._t("off")
-                if value == 0
-                else f"{value - 1} {self._t('hour_short')}"
+                f"{value - 1} {self._t('hour_short')}"
             )
             button = ctk.CTkButton(
                 timer_grid,
@@ -1213,8 +1255,8 @@ class PhilipsAirTray:
                 command=lambda selected=value: self._set_timer(selected),
             )
             button.grid(
-                row=index // 7,
-                column=index % 7,
+                row=timer_hour_grid_position(index)[0],
+                column=timer_hour_grid_position(index)[1],
                 sticky="ew",
                 padx=2,
                 pady=2,
@@ -1351,7 +1393,7 @@ class PhilipsAirTray:
 
     def _create_tray_icon(self) -> None:
         self.tray_icon = pystray.Icon(
-            "PhilipsAirTray",
+            "philips3220-10-airctrl-gui",
             build_icon_image(),
             APP_NAME,
             menu=self._tray_menu(),
@@ -1392,7 +1434,7 @@ class PhilipsAirTray:
                 height=31,
                 corner_radius=7,
                 fg_color=COLORS["blue"] if selected else "transparent",
-                hover_color=COLORS["track"],
+                hover_color=COLORS["blue_hover"] if selected else COLORS["track"],
                 font=self._font(size=11),
                 command=lambda selected_code=code: self._set_language(
                     selected_code
@@ -1544,6 +1586,8 @@ class PhilipsAirTray:
             future.cancel()
         self.executor.submit(self._close_worker)
         self.executor.shutdown(wait=False)
+        self.power_executor.submit(self._close_power_worker)
+        self.power_executor.shutdown(wait=False)
         self.root.destroy()
 
     def _set_message(
@@ -1606,6 +1650,16 @@ class PhilipsAirTray:
             self.worker_state.runner = None
             runner.close()
 
+    def _close_power_worker(self) -> None:
+        runner = getattr(self.worker_state, "runner", None)
+        if runner is None:
+            return
+        try:
+            runner.run(self.power_session.close())
+        finally:
+            self.worker_state.runner = None
+            runner.close()
+
     def _submit(
         self,
         kind: str,
@@ -1615,7 +1669,9 @@ class PhilipsAirTray:
     ) -> None:
         command_values = values or {}
         LOGGER.info("%s operation started", kind.capitalize())
-        future = self.executor.submit(self._run_operation, operation)
+        is_power_write = kind == "write" and set(command_values) == {"D03102"}
+        executor = self.power_executor if is_power_write else self.executor
+        future = executor.submit(self._run_operation, operation)
         self.worker_futures.add(future)
         future.add_done_callback(self.worker_futures.discard)
         future.add_done_callback(
@@ -1847,8 +1903,10 @@ class PhilipsAirTray:
     def _set_poll_interval(self, seconds: int) -> None:
         self.poll_interval_seconds = seconds
         for value, button in self.interval_buttons.items():
+            selected = value == seconds
             button.configure(
-                fg_color=COLORS["blue"] if value == seconds else COLORS["card_alt"]
+                fg_color=COLORS["blue"] if selected else COLORS["card_alt"],
+                hover_color=COLORS["blue_hover"] if selected else COLORS["track"],
             )
         try:
             self._save_config(self.host, seconds)
@@ -1876,10 +1934,16 @@ class PhilipsAirTray:
             self._schedule_refresh(seconds * 1000)
 
     def _apply(self, values: dict[str, int]) -> bool:
-        if self.status is None or self.status_host != self.host:
+        power_only = set(values) == {"D03102"}
+        status_available = self.status is not None and self.status_host == self.host
+        if not status_available and not power_only:
             self._set_message("waiting_data", is_error=True)
             return False
-        missing = [key for key in values if key not in self.status]
+        missing = (
+            []
+            if power_only
+            else [key for key in values if key not in (self.status or {})]
+        )
         if missing:
             self._set_message(
                 "unsupported_control",
@@ -1891,12 +1955,16 @@ class PhilipsAirTray:
         queued = self.refresh_in_flight or self.pending_writes > 0
         self.pending_writes += 1
         self.pending_controls.update(values)
-        self._render_status(self._status_for_render(self.status))
+        self._render_status(self._status_for_render(self.status or {}))
         self._set_message("adjustment_queued" if queued else "applying")
         self._submit(
             "write",
             host,
-            lambda: self.device_session.write_controls(host, values),
+            lambda: (
+                self.power_session.write_controls(host, values)
+                if set(values) == {"D03102"}
+                else self.device_session.write_controls(host, values)
+            ),
             values,
         )
         return True
@@ -2000,7 +2068,18 @@ class PhilipsAirTray:
             )
 
     def _toggle(self, key: str) -> None:
-        if self.status is None or self.status_host != self.host:
+        status_available = self.status is not None and self.status_host == self.host
+        if key == "D03102":
+            if status_available and key in self.status:
+                current = self.pending_controls.get(
+                    key,
+                    self.optimistic_controls.get(key, self.status[key]),
+                )
+                self._apply({key: int(not bool(current))})
+            else:
+                self._apply({key: 1})
+            return
+        if not status_available:
             self._set_message("waiting_data", is_error=True)
             return
         if key not in self.status:
@@ -2018,7 +2097,14 @@ class PhilipsAirTray:
 
     def _select_light_mode(self, value: int) -> None:
         self.last_light_mode = value
-        self._apply(light_mode_controls(value))
+        if value == 0:
+            self._apply(light_mode_controls(value))
+            return
+        if self.status is not None and self.status_host == self.host:
+            current_brightness = self.status.get("D03105")
+            if type(current_brightness) is int and current_brightness != 0:
+                self.last_brightness = current_brightness
+        self._apply(brightness_controls(self.last_brightness, value))
 
     def _set_brightness(self, value: int) -> None:
         if self.last_light_mode is None and self.status is not None:
@@ -2027,6 +2113,8 @@ class PhilipsAirTray:
                 self.last_light_mode = reported_mode
         if self.last_light_mode is None:
             self.last_light_mode = 1
+        if value != BRIGHTNESS_OPTIONS["Apagado"]:
+            self.last_brightness = value
         self._apply(brightness_controls(value, self.last_light_mode))
 
     def _render_status(self, status: dict[str, Any]) -> None:
@@ -2065,15 +2153,22 @@ class PhilipsAirTray:
         self._render_mode_controls(status, function_value)
         for value, button in self.function_buttons.items():
             button.configure(
-                fg_color=COLORS["blue"] if function_value == value else COLORS["card_alt"]
+                fg_color=COLORS["blue"] if function_value == value else COLORS["card_alt"],
+                hover_color=(
+                    COLORS["blue_hover"]
+                    if function_value == value
+                    else COLORS["track"]
+                ),
             )
 
         self._render_light_controls(status)
 
         brightness = status.get("D03105")
         for value, button in self.brightness_buttons.items():
+            selected = brightness == value
             button.configure(
-                fg_color=COLORS["blue"] if brightness == value else COLORS["card_alt"]
+                fg_color=COLORS["blue"] if selected else COLORS["card_alt"],
+                hover_color=COLORS["blue_hover"] if selected else COLORS["track"],
             )
 
         self._render_timer_controls(status)
@@ -2136,7 +2231,14 @@ class PhilipsAirTray:
                 else COLORS["card_alt"]
             )
             if button.cget("fg_color") != color:
-                button.configure(fg_color=color)
+                button.configure(
+                    fg_color=color,
+                    hover_color=(
+                        COLORS["blue_hover"]
+                        if selected_value == value
+                        else COLORS["track"]
+                    ),
+                )
 
     def _render_mode_controls(
         self,
@@ -2182,7 +2284,15 @@ class PhilipsAirTray:
             state = "normal" if supported else "disabled"
             color = COLORS["blue"] if current_value == value else COLORS["card_alt"]
             if button.cget("state") != state or button.cget("fg_color") != color:
-                button.configure(state=state, fg_color=color)
+                button.configure(
+                    state=state,
+                    fg_color=color,
+                    hover_color=(
+                        COLORS["blue_hover"]
+                        if current_value == value
+                        else COLORS["track"]
+                    ),
+                )
         self.mode_visual_state = visual_state
 
     def _select_function(self, value: int) -> None:
@@ -2230,6 +2340,9 @@ class PhilipsAirTray:
             button.configure(
                 state="normal" if supported else "disabled",
                 fg_color=COLORS["blue"] if selected == value else COLORS["card_alt"],
+                hover_color=(
+                    COLORS["blue_hover"] if selected == value else COLORS["track"]
+                ),
                 text_color=LIGHT_TEXT_COLORS[value],
             )
 
@@ -2260,7 +2373,7 @@ class PhilipsAirTray:
 
     def _set_control_capabilities(self, status: dict[str, Any]) -> None:
         for key, widgets in self.capability_widgets.items():
-            state = "normal" if key in status else "disabled"
+            state = "normal" if key == "D03102" or key in status else "disabled"
             for widget in widgets:
                 widget.configure(state=state)
         for value, button in self.light_mode_buttons.items():

@@ -128,13 +128,13 @@ the executable to `dist\Philips 3220-10 AIR Control GUI.exe`.
    **Off**. Refreshing does not overlap an active read or control operation.
 5. Choose a language from the flag selector in the upper-right corner. The
    selected language, IP address, refresh interval, and logging preference are
-   saved in `%APPDATA%\PhilipsAirTray\config.json`.
+   saved in `%APPDATA%\philips3220-10-airctrl-gui\config.json`.
 6. To hide the panel without quitting, click outside it or press `Esc`. To
    quit, right-click the tray icon and select **Exit**.
 
 ## Configuration
 
-The app reads and saves `%APPDATA%\PhilipsAirTray\config.json`. These are all
+The app reads and saves `%APPDATA%\philips3220-10-airctrl-gui\config.json`. These are all
 the supported options:
 
 | Key | Purpose | Accepted values |
@@ -147,7 +147,7 @@ the supported options:
 JSON does not support comments, so these descriptions are documented here
 rather than embedded in the configuration file. Logging is disabled by default.
 When `logging` is `true`,
-operational logs are written to `%APPDATA%\PhilipsAirTray\PhilipsAirTray.log`
+operational logs are written to `%APPDATA%\philips3220-10-airctrl-gui\philips3220-10-airctrl-gui.log`
 and rotated automatically. When it is `false`, the app does not create or
 write the log file. Existing log files are not deleted. The app does not log
 sensor readings, control values, or the purifier's IP address.

@@ -7,13 +7,20 @@ if (-not (Test-Path $Python)) {
     $Python = Join-Path $RootDir '.venv\Scripts\python.exe'
 }
 $Requirements = Join-Path $AppDir 'requirements.txt'
-$Icon = Join-Path $AppDir 'assets\philips-air.ico'
-$IconPng = Join-Path $AppDir 'assets\philips-air.png'
+$Icon = Join-Path $AppDir 'assets\philips3220-10-airctrl-gui.ico'
+$IconPng = Join-Path $AppDir 'assets\philips3220-10-airctrl-gui.png'
 $IconAssets = Join-Path $AppDir 'assets\icons'
 $FlagAssets = Join-Path $AppDir 'assets\flags'
-$ExecutableName = 'Philips 3220-10 AIR Control GUI'
+$ExecutableName = 'philips3220-10-airctrl-gui'
 $Dist = Join-Path $AppDir 'dist'
 $Work = Join-Path $AppDir 'build'
+$Translations = Join-Path $AppDir 'assets\translations'
+
+foreach ($OutputDirectory in @($Work, $Dist)) {
+    if (Test-Path -LiteralPath $OutputDirectory) {
+        Remove-Item -LiteralPath $OutputDirectory -Recurse -Force
+    }
+}
 
 if (-not (Test-Path $Python)) {
     throw "No se encontró el Python del entorno aislado: $Python"
@@ -43,6 +50,7 @@ New-Item -ItemType Directory -Force -Path $Work | Out-Null
     --add-data "$IconPng;assets" `
     --add-data "$IconAssets;assets/icons" `
     --add-data "$FlagAssets;assets/flags" `
+    --add-data "$Translations;assets/translations" `
     --distpath $Dist `
     --workpath $Work `
     --specpath $Work `

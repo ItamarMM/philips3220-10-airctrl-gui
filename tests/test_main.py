@@ -6,9 +6,9 @@ import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
-from localization import (
+from assets.translations.localization import (
     LANGUAGE_CODES,
     LANGUAGE_FLAGS,
     TRANSLATION_KEYS,
@@ -17,6 +17,7 @@ from localization import (
 )
 from main import (
     ASSET_ROOT,
+    COLORS,
     CoAPSession,
     COAP_SESSION_IDLE_TIMEOUT_SECONDS,
     PhilipsAirTray,
@@ -36,6 +37,7 @@ from main import (
     read_device,
     remaining_percent,
     timer_expiration_time,
+    timer_hour_grid_position,
     timer_duration,
     timer_remaining_minutes,
     timer_status_confirms,
@@ -144,6 +146,30 @@ class DashboardFormattingTests(unittest.TestCase):
     def test_refresh_interval_off_label_is_spanish(self) -> None:
         self.assertEqual(POLL_INTERVAL_OPTIONS[-1], (0, "Apagado"))
 
+    def test_selected_refresh_interval_uses_selected_hover_color(self) -> None:
+        tray = PhilipsAirTray.__new__(PhilipsAirTray)
+        tray.poll_interval_seconds = 5
+        tray.interval_buttons = {1: Mock(), 5: Mock(), 0: Mock()}
+        tray.host = "192.168.1.128"
+        tray.next_poll = None
+        tray.root = Mock()
+        tray.root.state.return_value = "withdrawn"
+        tray.refresh_in_flight = False
+        tray.pending_writes = 0
+        tray._save_config = Mock()
+        tray._set_message = Mock()
+
+        tray._set_poll_interval(5)
+
+        tray.interval_buttons[5].configure.assert_called_once_with(
+            fg_color=COLORS["blue"],
+            hover_color=COLORS["blue_hover"],
+        )
+        tray.interval_buttons[1].configure.assert_called_once_with(
+            fg_color=COLORS["card_alt"],
+            hover_color=COLORS["track"],
+        )
+
     def test_refresh_controls_grid_fills_the_whole_row(self) -> None:
         tray = PhilipsAirTray.__new__(PhilipsAirTray)
         tray.root = object()
@@ -182,7 +208,7 @@ class DashboardFormattingTests(unittest.TestCase):
             )
             self.assertIs(tray.interval_buttons[seconds], buttons[index])
 
-    def test_function_icon_and_buttons_share_a_centered_grid_row(self) -> None:
+    def test_function_buttons_fill_the_group_row(self) -> None:
         tray = PhilipsAirTray.__new__(PhilipsAirTray)
         tray.icons = {"power": object()}
         group = Mock()
@@ -242,6 +268,12 @@ class DashboardFormattingTests(unittest.TestCase):
         self.assertNotIn(1, option_values)
         self.assertEqual(timer_duration(1), timedelta(minutes=30))
         self.assertEqual(timer_duration(2), timedelta(hours=1))
+
+    def test_timer_hour_options_start_after_off_column(self) -> None:
+        self.assertEqual(timer_hour_grid_position(0), (0, 1))
+        self.assertEqual(timer_hour_grid_position(5), (0, 6))
+        self.assertEqual(timer_hour_grid_position(6), (1, 1))
+        self.assertEqual(timer_hour_grid_position(11), (1, 6))
 
     def test_timer_status_confirms_only_fresh_remaining_values(self) -> None:
         self.assertFalse(
@@ -411,6 +443,10 @@ class DashboardFormattingTests(unittest.TestCase):
             brightness_controls(123, 0),
             {"D03105": 123, "D03135": 0},
         )
+        self.assertEqual(
+            brightness_controls(0, 3),
+            {"D03105": 0, "D03135": 0},
+        )
         self.assertEqual(brightness_controls(115, 3)["D03105"], 115)
         self.assertEqual(brightness_controls(101, 2)["D03105"], 101)
         with self.assertRaises(ValueError):
@@ -437,6 +473,21 @@ class DashboardFormattingTests(unittest.TestCase):
         tray._set_brightness(115)
 
         tray._apply.assert_called_once_with({"D03105": 115, "D03135": 0})
+
+    def test_selecting_light_tone_after_brightness_off_restores_level(self) -> None:
+        tray = PhilipsAirTray.__new__(PhilipsAirTray)
+        tray.host = "192.168.1.128"
+        tray.status_host = tray.host
+        tray.status = {"D03105": 0}
+        tray.last_light_mode = 0
+        tray.last_brightness = 123
+        tray._apply = Mock()
+
+        tray._select_light_mode(3)
+
+        tray._apply.assert_called_once_with(
+            {"D03105": 123, "D03135": 2, "D03137": 3}
+        )
 
     def test_light_text_animation_blends_colors(self) -> None:
         self.assertEqual(blend_hex("#000000", "#FFFFFF", 0.5), "#808080")
@@ -564,6 +615,41 @@ class DashboardFormattingTests(unittest.TestCase):
     def test_absent_sensor_is_not_reported_as_zero(self) -> None:
         self.assertEqual(display_number({}, "D03221"), "—")
         self.assertEqual(display_number({"D03221": 1}, "D03221", " µg/m³"), "1 µg/m³")
+
+    def test_power_toggle_can_turn_on_without_status_data(self) -> None:
+        tray = PhilipsAirTray.__new__(PhilipsAirTray)
+        tray.status = None
+        tray.status_host = None
+        tray.host = "192.168.1.128"
+        tray.pending_controls = {}
+        tray.optimistic_controls = {}
+        tray._apply = Mock()
+
+        tray._toggle("D03102")
+
+        tray._apply.assert_called_once_with({"D03102": 1})
+
+    def test_power_write_does_not_require_status_data(self) -> None:
+        tray = PhilipsAirTray.__new__(PhilipsAirTray)
+        tray.status = None
+        tray.status_host = None
+        tray.host = "192.168.1.128"
+        tray.refresh_in_flight = False
+        tray.pending_writes = 0
+        tray.pending_controls = {}
+        tray.optimistic_controls = {}
+        tray._render_status = Mock()
+        tray._set_message = Mock()
+        tray._submit = Mock()
+
+        self.assertTrue(tray._apply({"D03102": 1}))
+
+        tray._submit.assert_called_once_with(
+            "write",
+            "192.168.1.128",
+            ANY,
+            {"D03102": 1},
+        )
 
     def test_sensor_metrics_are_peer_sections_without_an_outer_card(self) -> None:
         tray = PhilipsAirTray.__new__(PhilipsAirTray)
